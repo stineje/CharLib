@@ -2,6 +2,7 @@ import PySpice
 import numpy as np
 import math
 
+from charlib.characterizer.derate import resolve_derating
 from charlib.characterizer.procedures import register, ProcedureFailedException
 from charlib.characterizer import utils, plots
 from charlib.liberty import liberty
@@ -311,6 +312,7 @@ def find_setup_hold_for_path(cell, config, settings, variation, path, state_maps
     result = cell.liberty
     lut_size = f'{len(config.parameters["clock_slews"])}x{len(config.parameters["data_slews"])}'
     constraint_name = 'rise_constraint' if data_transition == '01' else 'fall_constraint'
+    derating = resolve_derating(settings, config)
 
     # Setup timing group
     stg = liberty.Group('timing')
@@ -319,7 +321,10 @@ def find_setup_hold_for_path(cell, config, settings, variation, path, state_maps
     setup_lut = LookupTable(constraint_name, f'setup_template_{lut_size}',
                             related_pin_transition=[cs.convert(settings.units.time.prefixed_unit).value],
                             constrained_pin_transition=[ds.convert(settings.units.time.prefixed_unit).value])
-    setup_lut.values[0, 0] = worst_setup.convert(settings.units.time.prefixed_unit).value
+    setup_val = worst_setup.convert(settings.units.time.prefixed_unit).value
+    if not settings.dry_run:
+        setup_val = derating.derate_timing_check(setup_val, constraint_name)
+    setup_lut.values[0, 0] = setup_val
     stg.add_group(setup_lut)
     result.group('pin', data_pin).add_group(stg)
 
@@ -330,7 +335,10 @@ def find_setup_hold_for_path(cell, config, settings, variation, path, state_maps
     hold_lut = LookupTable(constraint_name, f'hold_template_{lut_size}',
                            related_pin_transition=[cs.convert(settings.units.time.prefixed_unit).value],
                            constrained_pin_transition=[ds.convert(settings.units.time.prefixed_unit).value])
-    hold_lut.values[0, 0] = worst_hold.convert(settings.units.time.prefixed_unit).value
+    hold_val = worst_hold.convert(settings.units.time.prefixed_unit).value
+    if not settings.dry_run:
+        hold_val = derating.derate_timing_check(hold_val, constraint_name)
+    hold_lut.values[0, 0] = hold_val
     htg.add_group(hold_lut)
     result.group('pin', data_pin).add_group(htg)
 

@@ -4,6 +4,7 @@ from numpy import average
 
 from charlib.characterizer import utils, plots
 from charlib.characterizer.cell import Port
+from charlib.characterizer.derate import resolve_derating
 from charlib.characterizer.procedures import register, ProcedureFailedException
 from charlib.liberty import liberty
 from charlib.liberty.library import LookupTable
@@ -200,7 +201,9 @@ def measure_delays_for_path_with_criterion(cell, config, settings, variation, pa
         lut = LookupTable(lut_name, f'delay_template_{lut_template_size}',
                           total_output_net_capacitance=[load.convert(settings.units.capacitance.prefixed_unit).value],
                           input_net_transition=[data_slew.convert(settings.units.time.prefixed_unit).value])
-        lut.values[0,0] = delay.convert(settings.units.time.prefixed_unit).value
+        raw_value = delay.convert(settings.units.time.prefixed_unit).value
+        derating = resolve_derating(settings, config)
+        lut.values[0,0] = raw_value if settings.dry_run else derating.derate_lut_value(lut_name, raw_value)
         timing_group.add_group(lut)
     result.group('pin', output_pin).add_group(timing_group)
 

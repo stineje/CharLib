@@ -3,6 +3,7 @@
 import itertools, re
 from pathlib import Path
 
+from charlib.characterizer.derate import DeratingConfig
 from charlib.characterizer.procedures import registered_procedures
 
 from charlib.characterizer.logic.evaluators import OPERAND_REGEX
@@ -315,7 +316,7 @@ class Cell:
 class CellTestConfig:
     """Capture configuration information for testing one or more cells"""
 
-    def __init__(self, models: list, plots=[], timestep=None, **parameters):
+    def __init__(self, models: list, plots=[], timestep=None, derate=None, **parameters):
         """Construct a new test configuration.
 
         :param models: Transistor models for the cell under test
@@ -348,6 +349,7 @@ class CellTestConfig:
 
         self.timestep = timestep
         self.plots = plots
+        self.derate = DeratingConfig.from_configs(derate)
         supported_parameters = {param for rp in registered_procedures.values() for param in rp['parameters']}
         self.parameters = {k: parameters[k] for k in supported_parameters if k in parameters}
 

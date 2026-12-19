@@ -5,6 +5,7 @@ from PySpice.Unit import *
 
 from charlib.characterizer import utils
 from charlib.characterizer.cell import Port
+from charlib.characterizer.derate import resolve_derating
 from charlib.characterizer.procedures import register, ProcedureFailedException
 
 
@@ -179,6 +180,10 @@ def measure_pin_cap_by_charge_integration(
     vdd_v = settings.primary_power.voltage
     rise_cap_F = q_rise / vdd_v
     fall_cap_F = q_fall / vdd_v
+    if not settings.dry_run:
+        derating = resolve_derating(settings, config)
+        rise_cap_F = derating.derate_capacitance(rise_cap_F, 'rise')
+        fall_cap_F = derating.derate_capacitance(fall_cap_F, 'fall')
     capacitance_F = _combine_capacitances(rise_cap_F, fall_cap_F, criterion)
 
     def to_lib(cap_F):

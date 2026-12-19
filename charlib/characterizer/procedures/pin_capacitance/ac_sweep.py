@@ -4,6 +4,7 @@ from PySpice.Unit import *
 
 from charlib.characterizer import utils
 from charlib.characterizer.cell import Port
+from charlib.characterizer.derate import resolve_derating
 from charlib.characterizer.procedures import register
 from charlib.liberty import liberty
 
@@ -91,6 +92,8 @@ def measure_pin_cap_by_ac_sweep(cell, settings, config, target_pin):
 
     # Add to the liberty group
     converted_cap = (capacitance @ u_F).convert(settings.units.capacitance.prefixed_unit).value
+    if not settings.dry_run:
+        converted_cap = resolve_derating(settings, config).derate_capacitance(converted_cap)
     result.group('pin', target_pin).add_attribute('capacitance', converted_cap)
 
     return result
