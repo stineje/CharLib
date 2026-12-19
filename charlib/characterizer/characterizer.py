@@ -6,8 +6,11 @@ from tqdm import tqdm
 
 import matplotlib.pyplot as plt
 
+from schema import Schema
+
 from charlib.characterizer import utils, plots
 from charlib.characterizer.cell import Cell, CellTestConfig
+from charlib.characterizer.derate import DeratingConfig
 from charlib.characterizer.units import UnitsSettings
 from charlib.characterizer.procedures import registered_procedures, ProcedureFailedException
 from charlib.config.syntax import ConfigFile
@@ -35,6 +38,7 @@ class Characterizer:
 
     def add_cell(self, name: str, properties: dict):
         """Add a cell to be characterized"""
+        raw_cell_derate = properties.get('derate')
         properties = ConfigFile.cell_syntax.validate(properties)
         # Get pg_pins from library settings, then construct the cell
         supply_pins = {self.settings.primary_power.name: 'primary_power',
@@ -52,6 +56,11 @@ class Characterizer:
         # Handle keywords for plots
         if properties.get('plots', []) == 'all':
             properties['plots'] = ['delay', 'io']
+        properties['derate'] = DeratingConfig.from_configs(
+            self.settings.derate,
+            self.settings.cell_defaults.get('derate') if isinstance(self.settings.cell_defaults, dict) else None,
+            raw_cell_derate,
+        )
         config = CellTestConfig(properties.pop('models'), **properties)
         self.cells.append((cell, config))
 
@@ -143,6 +152,13 @@ class CharacterizationSettings:
         self.dry_run = kwargs.pop('dry_run', False)
         self.omit_on_failure = kwargs.get('omit_on_failure', False)
         self.cell_defaults = kwargs.get('cell_defaults', {})
+        raw_derate = kwargs.get('derate')
+        if raw_derate is not None and not isinstance(raw_derate, DeratingConfig):
+            Schema(ConfigFile.derate_syntax).validate(raw_derate)
+        if isinstance(self.cell_defaults, dict) and 'derate' in self.cell_defaults:
+            if not isinstance(self.cell_defaults['derate'], DeratingConfig):
+                Schema(ConfigFile.derate_syntax).validate(self.cell_defaults['derate'])
+        self.derate = DeratingConfig.from_configs(raw_derate)
 
         # Simulation procedures
         self.simulation = SimulationSettings(**kwargs.get('simulation', {}))

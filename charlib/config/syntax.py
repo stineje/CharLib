@@ -5,6 +5,8 @@ import json
 from schema import Schema, And, Or, Use, Optional, Literal, Regex
 from enum import Enum
 
+from charlib.characterizer.derate import DeratingConfig, is_valid_derate_factor
+
 class ConfigFile:
     """Configuration file related functionality."""
 
@@ -17,6 +19,65 @@ class ConfigFile:
     SI_PREFIX = '^((yocto|y)|(zepto|z)|(atto|a)|(femto|f)|(pico|p)|(nano|n)|(micro|u)|(milli|m)|' \
                 '()|(kilo|k)|(mega|M)|(giga|G)|(tera|T)|(peta|P)(exa|E)|(zetta|Z)|(yotta|Y))'
     si_prefixed_syntax = lambda base_unit, SI_PREFIX=SI_PREFIX: Schema(Regex(SI_PREFIX + base_unit))
+
+    derate_value_syntax = And(Or(float, int), is_valid_derate_factor)
+    derate_edge_syntax = Or(
+        derate_value_syntax,
+        {
+            Optional(
+                Literal(
+                    'rise',
+                    description='Fractional derating factor applied to rising-edge measurements.'
+                )
+            ): derate_value_syntax,
+            Optional(
+                Literal(
+                    'fall',
+                    description='Fractional derating factor applied to falling-edge measurements.'
+                )
+            ): derate_value_syntax,
+        },
+    )
+    derate_syntax = Or(
+        derate_value_syntax,
+        {
+            Optional(
+                Literal(
+                    'global',
+                    description='Fractional derating factor applied to all deratable measurements '
+                                'unless overridden by a more specific category.'
+                )
+            ): derate_value_syntax,
+            Optional(
+                Literal(
+                    'timing',
+                    description='Fractional derating factor (scalar or ``rise``/``fall`` mapping) '
+                                'applied to propagation delays.'
+                )
+            ): derate_edge_syntax,
+            Optional(
+                Literal(
+                    'transition',
+                    description='Fractional derating factor (scalar or ``rise``/``fall`` mapping) '
+                                'applied to output transition times.'
+                )
+            ): derate_edge_syntax,
+            Optional(
+                Literal(
+                    'capacitance',
+                    description='Fractional derating factor (scalar or ``rise``/``fall`` mapping) '
+                                'applied to input pin capacitance measurements.'
+                )
+            ): derate_edge_syntax,
+            Optional(
+                Literal(
+                    'timing_check',
+                    description='Fractional derating factor (scalar or ``rise``/``fall`` mapping) '
+                                'applied to sequential setup and hold timing checks.'
+                )
+            ): derate_edge_syntax,
+        },
+    )
 
     cell_syntax = Schema({
         Literal(
@@ -235,6 +296,17 @@ class ConfigFile:
                             'allows 20% delay growth. Defaults to 0.2.'
             ), default=0.2
         ) : Or(float, int),
+        Optional(
+            Literal(
+                'derate',
+                description='Fractional derating factors applied to characterized delays, ' \
+                            'transitions, input capacitances, and sequential setup/hold timing ' \
+                            'checks. May be a single global number (e.g. ``0.1`` for +10%) or ' \
+                            'a mapping with ``timing``, ``transition``, ``capacitance``, and/or ' \
+                            '``timing_check`` entries (each either a number or ``{rise, fall}``). ' \
+                            'Overrides library-wide ``settings.derate`` / ``cell_defaults.derate``.'
+            )
+        ) : derate_syntax,
         Optional(
             Literal(
                 'plots',
@@ -545,6 +617,16 @@ class ConfigFile:
         ) : bool,
         Optional(
             Literal(
+                'derate',
+                description='Library-wide fractional derating factors applied to characterized ' \
+                            'delays, transitions, input capacitances, and sequential setup/hold ' \
+                            'timing checks unless overridden per cell. May be a global number ' \
+                            '(e.g. ``0.1``) or a mapping with ``timing``, ``transition``, ' \
+                            '``capacitance``, and/or ``timing_check`` entries.'
+            )
+        ) : derate_syntax,
+        Optional(
+            Literal(
                 'cell_defaults',
                 description='Default values to use for all cells. See the ``cells`` keyword ' \
                             'for more information. May contain any key-value pair valid for a ' \
@@ -590,6 +672,20 @@ class ConfigFile:
             if k not in config['settings']:
                 config['settings'][k] = v
 
+        # Preserve raw derating specs before merging cell_defaults so partial
+        # dict overrides layer cleanly: settings.derate -> cell_defaults.derate -> cell.derate
+        raw_settings_derate = config['settings'].get('derate')
+        cell_defaults = config['settings']['cell_defaults']
+        if not isinstance(cell_defaults, dict):
+            Schema(dict).validate(cell_defaults)
+        raw_defaults_derate = cell_defaults.get('derate')
+        if 'derate' in cell_defaults:
+            Schema(cls.derate_syntax).validate(raw_defaults_derate)
+        raw_cell_derates = {
+            name: (cell.get('derate') if isinstance(cell, dict) else None)
+            for name, cell in config['cells'].items()
+        }
+
         # Merge "cell_defaults" to all cells
         for name, cell in config['cells'].items():
             for k, v in config['settings']['cell_defaults'].items():
@@ -598,7 +694,15 @@ class ConfigFile:
         config['settings'].pop('cell_defaults')
 
         # Validate the schema
-        return cls.config_file_syntax.validate(config)
+        validated = cls.config_file_syntax.validate(config)
+        validated['settings']['derate'] = DeratingConfig.from_configs(raw_settings_derate).to_dict()
+        for name, cell in validated['cells'].items():
+            cell['derate'] = DeratingConfig.from_configs(
+                raw_settings_derate,
+                raw_defaults_derate,
+                raw_cell_derates.get(name),
+            ).to_dict()
+        return validated
 
 
     class SchemaKind(Enum):
@@ -621,6 +725,10 @@ class ConfigFile:
             for key, value in j.items():
                 if isinstance(value, dict):
                     traverse_json(value)
+                elif isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict):
+                            traverse_json(item)
                 # Remove object types -> useless
                 if key == "type" and value == "object":
                     poplist.append(key)
